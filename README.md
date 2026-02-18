@@ -7,10 +7,11 @@ Go API wrapper for the Tastytrade Open API
 ## Table of Contents
 1. [Introduction](#introduction)
 2. [Installation](#installation)
-3. [Usage](#usage)
-4. [Testing](#testing)
-5. [Contributing](#contributing)
-6. [License](#license)
+3. [Authentication](#authentication)
+4. [Usage](#usage)
+5. [Testing](#testing)
+6. [Contributing](#contributing)
+7. [License](#license)
 
 ## Introduction
 
@@ -30,12 +31,33 @@ Then, import it in your Go code:
 import "github.com/optionsvamp/tastytrade"
 ```
 
+## Authentication
+
+The client supports two authentication methods.
+
+**Session (username/password)** — `POST /sessions`; token is sent as Bearer on subsequent requests:
+
+```go
+api := tastytrade.NewTastytradeAPI()
+err := api.Authenticate(os.Getenv("TT_USER"), os.Getenv("TT_PASSWORD"))
+```
+
+**OAuth2 (recommended)** — Use an OAuth client registered with Tastytrade. Obtain a refresh token via the Tastytrade UI, then pass it to `AuthenticateOAuth2`. Access tokens expire in 15 minutes; the client refreshes them automatically.
+
+```go
+api := tastytrade.NewTastytradeAPI()
+err := api.AuthenticateOAuth2(clientID, clientSecret, refreshToken)
+```
+
+All requests include the required `User-Agent` and `Accept: application/json` headers, and send the token as `Authorization: Bearer <token>`. Use `SetAPIVersion("YYYYMMDD")` to target a specific API version and `SetUserAgent("my-app/1.0")` to set the User-Agent.
+
 ## Usage
 
-Here's a basic example of how to use this wrapper to get account balances:
+Example: get account balances after authenticating:
 
-```
-api := tastytrade.NewTastytradeAPI("your-api-key")
+```go
+api := tastytrade.NewTastytradeAPI()
+_ = api.Authenticate(os.Getenv("TT_USER"), os.Getenv("TT_PASSWORD"))
 balances, err := api.GetAccountBalances("your-account-number")
 if err != nil {
     log.Fatal(err)

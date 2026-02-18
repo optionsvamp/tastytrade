@@ -4,11 +4,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
+	"sync"
 	"time"
 )
 
 const (
-	baseURL = "https://api.tastytrade.com"
+	baseURL       = "https://api.tastytrade.com"
+	defaultAgent  = "tastytrade-go/1.0"
+	bearerPrefix  = "Bearer "
 )
 
 // TastytradeAPI represents the Tastytrade API client
@@ -17,6 +21,15 @@ type TastytradeAPI struct {
 	authToken  string
 	host       string
 	apiVersion string // API version for Accept-Version header (e.g., "20250715")
+	userAgent  string // User-Agent header (required by API; format <product>/<version>)
+
+	// OAuth2: used for token refresh and auto-refresh
+	oauth2Mu           sync.RWMutex
+	oauth2RefreshToken string
+	oauth2ClientID     string
+	oauth2ClientSecret string
+	oauth2ExpiresAt    time.Time
+	oauth2RefreshDone  chan struct{}
 }
 
 // NewTastytradeAPI creates a new instance of TastytradeAPI
@@ -28,6 +41,43 @@ func NewTastytradeAPI(hosts ...string) *TastytradeAPI {
 	return &TastytradeAPI{
 		httpClient: &http.Client{Timeout: 10 * time.Second},
 		host:       host,
+		userAgent:  defaultAgent,
+	}
+}
+
+// SetUserAgent sets the User-Agent header for all requests. Format must be <product>/<version>.
+func (api *TastytradeAPI) SetUserAgent(agent string) {
+	api.userAgent = agent
+}
+
+// getAuthHeader returns the value for the Authorization header (Bearer token).
+func (api *TastytradeAPI) getAuthHeader() string {
+	api.oauth2Mu.RLock()
+	tok := api.authToken
+	api.oauth2Mu.RUnlock()
+	if tok == "" {
+		return ""
+	}
+	if strings.HasPrefix(tok, bearerPrefix) {
+		return tok
+	}
+	return bearerPrefix + tok
+}
+
+// setCommonHeaders sets User-Agent, Accept, Authorization (Bearer token), and optional Accept-Version and Content-Type.
+func (api *TastytradeAPI) setCommonHeaders(req *http.Request, contentType string) {
+	if api.userAgent != "" {
+		req.Header.Set("User-Agent", api.userAgent)
+	}
+	req.Header.Set("Accept", "application/json")
+	if auth := api.getAuthHeader(); auth != "" {
+		req.Header.Set("Authorization", auth)
+	}
+	if api.apiVersion != "" {
+		req.Header.Set("Accept-Version", api.apiVersion)
+	}
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
 	}
 }
 
@@ -44,7 +94,7 @@ func (api *TastytradeAPI) fetchData(url string) (map[string]interface{}, error) 
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Authorization", api.authToken)
+	api.setCommonHeaders(req, "")
 
 	resp, err := api.httpClient.Do(req)
 	if err != nil {
@@ -72,7 +122,7 @@ func (api *TastytradeAPI) fetchDataAndUnmarshal(urlVal string, v interface{}) er
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", api.authToken)
+	api.setCommonHeaders(req, "")
 
 	resp, err := api.httpClient.Do(req)
 	if err != nil {
@@ -100,10 +150,7 @@ func (api *TastytradeAPI) fetchInstrumentData(url string) (map[string]interface{
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Authorization", api.authToken)
-	if api.apiVersion != "" {
-		req.Header.Set("Accept-Version", api.apiVersion)
-	}
+	api.setCommonHeaders(req, "")
 
 	resp, err := api.httpClient.Do(req)
 	if err != nil {

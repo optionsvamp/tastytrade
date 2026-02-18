@@ -24,8 +24,27 @@ This application logs into Tastytrade, fetches a specific account from your acco
    ```
 
 2. Build the application:
+
+   **Option A: Build for current platform:**
    ```bash
    go build -o futures_options_positions ./cmd/futures_options_positions
+   ```
+
+   **Option B: Build for macOS and Windows:**
+   ```bash
+   ./cmd/futures_options_positions/build.sh
+   ```
+   This creates:
+   - `futures_options_positions_mac` (macOS executable)
+   - `futures_options_positions_windows.exe` (Windows executable)
+
+   **Option C: Manual cross-compilation:**
+   ```bash
+   # macOS
+   go build -o futures_options_positions_mac ./cmd/futures_options_positions
+   
+   # Windows
+   GOOS=windows GOARCH=amd64 go build -o futures_options_positions_windows.exe ./cmd/futures_options_positions
    ```
 
 3. Run the application with an account number:

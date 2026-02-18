@@ -93,8 +93,7 @@ func (api *TastytradeAPI) postData(urlVal string, payload interface{}) (map[stri
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Authorization", api.authToken)
-	req.Header.Set("Content-Type", "application/json")
+	api.setCommonHeaders(req, "application/json")
 
 	resp, err := api.httpClient.Do(req)
 	if err != nil {
