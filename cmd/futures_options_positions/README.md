@@ -15,9 +15,59 @@ This application logs into Tastytrade, fetches a specific account from your acco
 - Go 1.22 or later
 - Tastytrade API credentials (set as environment variables)
 
+## Authentication
+
+The application supports two authentication methods:
+
+### OAuth2 (Recommended for Production/Deployment)
+
+**Use OAuth2 to avoid device challenge issues when deploying to servers or new environments.**
+
+OAuth2 requires:
+1. An OAuth client registered with Tastytrade (client ID and client secret)
+2. A refresh token obtained via the Tastytrade UI
+
+Set these environment variables:
+```bash
+export TT_OAUTH_CLIENT_ID=your_client_id
+export TT_OAUTH_CLIENT_SECRET=your_client_secret
+export TT_OAUTH_REFRESH_TOKEN=your_refresh_token
+```
+
+**How to obtain a refresh token:**
+- Log into the Tastytrade web UI
+- Navigate to your account settings/API settings
+- Generate a refresh token for your OAuth application
+- Copy the refresh token and store it securely
+
+### Session Authentication (Local Development)
+
+For local development, you can use username/password authentication:
+
+```bash
+export TT_USER=your_username
+export TT_PASSWORD=your_password
+```
+
+**Note:** Session authentication may fail with device challenge errors when:
+- Running from a new device or location
+- Deployed to a server/cloud environment
+- Tastytrade requires additional device verification
+
+If you encounter device challenge errors, switch to OAuth2 authentication.
+
 ## Usage
 
-1. Set your Tastytrade API credentials:
+1. Set your Tastytrade API credentials (see Authentication section above):
+   
+   **For OAuth2 (recommended):**
+   ```bash
+   export TT_OAUTH_CLIENT_ID=your_client_id
+   export TT_OAUTH_CLIENT_SECRET=your_client_secret
+   export TT_OAUTH_REFRESH_TOKEN=your_refresh_token
+   ```
+   
+   **For Session auth (local only):**
    ```bash
    export TT_USER=your_username
    export TT_PASSWORD=your_password
@@ -106,3 +156,5 @@ Symbol               Underlying      Quantity         Direction    Avg Open     
 - If the account number is not found in your account list, the application will exit with an error
 - If there are no futures options positions, the application will display a message and exit
 - Only positions with `InstrumentType == "Future Option"` are displayed
+- **Authentication priority:** If OAuth2 credentials are set, they will be used automatically. Otherwise, the application falls back to session authentication.
+- **Device challenges:** If you see authentication errors mentioning "device challenge" or "request token is missing", use OAuth2 authentication instead (see Authentication section above).

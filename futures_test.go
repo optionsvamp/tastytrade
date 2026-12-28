@@ -3,6 +3,7 @@ package tastytrade
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -192,6 +193,39 @@ func TestListFutureOptionChainsNested(t *testing.T) {
 
 	if resp.Data.OptionChains[0].UnderlyingSymbol != "AAPL" {
 		t.Errorf("expected %s, got %s", "AAPL", resp.Data.OptionChains[0].UnderlyingSymbol)
+	}
+}
+
+func TestListFutureOptionChainsNestedEscapesSlash(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
+		if !strings.Contains(req.RequestURI, "/futures-option-chains/%2FES/nested") {
+			t.Errorf("expected escaped /ES path, got %s", req.RequestURI)
+		}
+		rw.Write([]byte(`{"context": "test", "data": {"futures": [], "option-chains": []}}`))
+	}))
+	defer server.Close()
+
+	api := NewTastytradeAPI(server.URL)
+	if _, err := api.ListFutureOptionChainsNested("/ES"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestListFutureOptionChainsDetailedEscapesSlash(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
+		if !strings.Contains(req.RequestURI, "/futures-option-chains/%2FES") {
+			t.Errorf("expected escaped /ES path, got %s", req.RequestURI)
+		}
+		if strings.Contains(req.RequestURI, "/nested") {
+			t.Errorf("detailed chain URL included nested: %s", req.RequestURI)
+		}
+		rw.Write([]byte(`{"context": "test", "data": {"items": []}}`))
+	}))
+	defer server.Close()
+
+	api := NewTastytradeAPI(server.URL)
+	if _, err := api.ListFutureOptionChainsDetailed("/ES"); err != nil {
+		t.Fatal(err)
 	}
 }
 

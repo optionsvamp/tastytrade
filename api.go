@@ -25,11 +25,17 @@ type TastytradeAPI struct {
 
 	// OAuth2: used for token refresh and auto-refresh
 	oauth2Mu           sync.RWMutex
+	oauth2RefreshMu    sync.Mutex
 	oauth2RefreshToken string
 	oauth2ClientID     string
 	oauth2ClientSecret string
 	oauth2ExpiresAt    time.Time
 	oauth2RefreshDone  chan struct{}
+
+	// DXLink quote tokens are reused across historical fetches (valid ~15m with OAuth).
+	quoteTokensMu      sync.RWMutex
+	quoteTokens        QuoteTokens
+	quoteTokensExpires time.Time
 }
 
 // NewTastytradeAPI creates a new instance of TastytradeAPI
@@ -90,6 +96,24 @@ func (api *TastytradeAPI) SetAPIVersion(version string) {
 
 // fetchData sends a GET request to the specified URL with authorization
 func (api *TastytradeAPI) fetchData(url string) (map[string]interface{}, error) {
+	api.ensureOAuth2Fresh()
+	data, err := api.fetchDataOnce(url)
+	if !api.isUnauthorized(err) {
+		return data, err
+	}
+	api.oauth2Mu.RLock()
+	hasOAuth := api.oauth2RefreshToken != "" && api.oauth2ClientID != ""
+	api.oauth2Mu.RUnlock()
+	if !hasOAuth {
+		return data, err
+	}
+	if refreshErr := api.RefreshOAuth2(); refreshErr != nil {
+		return nil, fmt.Errorf("%w (oauth refresh: %v)", err, refreshErr)
+	}
+	return api.fetchDataOnce(url)
+}
+
+func (api *TastytradeAPI) fetchDataOnce(url string) (map[string]interface{}, error) {
 	req, err := http.NewRequest("GET", url, nil)
 	if err != nil {
 		return nil, err
@@ -102,10 +126,8 @@ func (api *TastytradeAPI) fetchData(url string) (map[string]interface{}, error) 
 	}
 	defer resp.Body.Close()
 
-	if resp.StatusCode >= 400 && resp.StatusCode < 500 {
-		return nil, fmt.Errorf("client error occurred: status code %d", resp.StatusCode)
-	} else if resp.StatusCode >= 500 {
-		return nil, fmt.Errorf("server error occurred: status code %d", resp.StatusCode)
+	if err := api.checkHTTPStatus(resp.StatusCode); err != nil {
+		return nil, err
 	}
 
 	var data map[string]interface{}
@@ -116,8 +138,49 @@ func (api *TastytradeAPI) fetchData(url string) (map[string]interface{}, error) 
 	return data, nil
 }
 
+func (api *TastytradeAPI) checkHTTPStatus(code int) error {
+	if code == http.StatusUnauthorized {
+		return fmt.Errorf("client error occurred: status code %d", code)
+	}
+	if code >= 400 && code < 500 {
+		return fmt.Errorf("client error occurred: status code %d", code)
+	}
+	if code >= 500 {
+		return fmt.Errorf("server error occurred: status code %d", code)
+	}
+	return nil
+}
+
+func (api *TastytradeAPI) isUnauthorized(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "status code 401")
+}
+
+func (api *TastytradeAPI) retryAfterOAuthRefresh(err error, retry func() error) error {
+	if !api.isUnauthorized(err) {
+		return err
+	}
+	api.oauth2Mu.RLock()
+	hasOAuth := api.oauth2RefreshToken != "" && api.oauth2ClientID != ""
+	api.oauth2Mu.RUnlock()
+	if !hasOAuth {
+		return err
+	}
+	if refreshErr := api.RefreshOAuth2(); refreshErr != nil {
+		return fmt.Errorf("%w (oauth refresh: %v)", err, refreshErr)
+	}
+	return retry()
+}
+
 // Helper function to fetch and unmarshal data
 func (api *TastytradeAPI) fetchDataAndUnmarshal(urlVal string, v interface{}) error {
+	api.ensureOAuth2Fresh()
+	err := api.fetchDataAndUnmarshalOnce(urlVal, v)
+	return api.retryAfterOAuthRefresh(err, func() error {
+		return api.fetchDataAndUnmarshalOnce(urlVal, v)
+	})
+}
+
+func (api *TastytradeAPI) fetchDataAndUnmarshalOnce(urlVal string, v interface{}) error {
 	req, err := http.NewRequest("GET", urlVal, nil)
 	if err != nil {
 		return err
@@ -130,13 +193,11 @@ func (api *TastytradeAPI) fetchDataAndUnmarshal(urlVal string, v interface{}) er
 	}
 	defer resp.Body.Close()
 
-	if resp.StatusCode >= 400 && resp.StatusCode < 500 {
-		return fmt.Errorf("client error occurred: status code %d", resp.StatusCode)
-	} else if resp.StatusCode >= 500 {
-		return fmt.Errorf("server error occurred: status code %d", resp.StatusCode)
+	if err := api.checkHTTPStatus(resp.StatusCode); err != nil {
+		return err
 	}
 
-	if err := json.NewDecoder(resp.Body).Decode(&v); err != nil {
+	if err := json.NewDecoder(resp.Body).Decode(v); err != nil {
 		return err
 	}
 

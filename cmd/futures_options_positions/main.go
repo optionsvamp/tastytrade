@@ -534,11 +534,21 @@ func main() {
 	}
 
 	// Get credentials from environment
+	// Prefer OAuth2 for production/deployment (avoids device challenges)
+	oauthClientID := os.Getenv("TT_OAUTH_CLIENT_ID")
+	oauthClientSecret := os.Getenv("TT_OAUTH_CLIENT_SECRET")
+	oauthRefreshToken := os.Getenv("TT_OAUTH_REFRESH_TOKEN")
+	
 	username := os.Getenv("TT_USER")
 	password := os.Getenv("TT_PASSWORD")
 
-	if username == "" || password == "" {
-		log.Fatal("Error: TT_USER and TT_PASSWORD environment variables must be set")
+	// Check if OAuth2 credentials are available
+	useOAuth2 := oauthClientID != "" && oauthClientSecret != "" && oauthRefreshToken != ""
+	
+	if !useOAuth2 {
+		if username == "" || password == "" {
+			log.Fatal("Error: Either OAuth2 credentials (TT_OAUTH_CLIENT_ID, TT_OAUTH_CLIENT_SECRET, TT_OAUTH_REFRESH_TOKEN) or session credentials (TT_USER, TT_PASSWORD) must be set")
+		}
 	}
 
 	fmt.Printf("Futures Options Positions Viewer\n")
@@ -547,10 +557,30 @@ func main() {
 
 	// Initialize API client
 	api := tastytrade.NewTastytradeAPI()
+	api.SetAPIVersion("20250715")
 
 	// Authenticate
 	fmt.Println("Authenticating...")
-	err := api.Authenticate(username, password)
+	var err error
+	if useOAuth2 {
+		fmt.Println("Using OAuth2 authentication (recommended for production)...")
+		err = api.AuthenticateOAuth2(oauthClientID, oauthClientSecret, oauthRefreshToken)
+	} else {
+		fmt.Println("Using session authentication...")
+		err = api.Authenticate(username, password)
+		if err != nil {
+			// Check if error suggests device challenge
+			errMsg := err.Error()
+			if strings.Contains(errMsg, "device") || strings.Contains(errMsg, "challenge") || 
+			   strings.Contains(errMsg, "request token is missing") || 
+			   (strings.Contains(errMsg, "400") && strings.Contains(errMsg, "authentication failed")) {
+				log.Fatalf("Authentication failed (possibly device challenge): %v\n\n"+
+					"For production/deployment, use OAuth2 authentication instead:\n"+
+					"  Set TT_OAUTH_CLIENT_ID, TT_OAUTH_CLIENT_SECRET, and TT_OAUTH_REFRESH_TOKEN\n"+
+					"  See README.md for details on obtaining a refresh token.", err)
+			}
+		}
+	}
 	if err != nil {
 		log.Fatalf("Authentication failed: %v", err)
 	}

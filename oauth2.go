@@ -34,8 +34,40 @@ type OAuth2TokenError struct {
 // for use in subsequent API requests. You must have an OAuth client registered
 // with Tastytrade (client ID and client secret). Access tokens expire in 15 minutes;
 // use RefreshOAuth2 or enable auto-refresh to renew.
+// Safe to call repeatedly; reuses a valid cached token instead of refreshing every time.
 func (api *TastytradeAPI) AuthenticateOAuth2(clientID, clientSecret, refreshToken string) error {
-	return api.oauth2Token(clientID, clientSecret, "refresh_token", refreshToken, "", nil)
+	api.oauth2Mu.RLock()
+	hasValid := api.authToken != "" &&
+		api.oauth2ClientID == clientID &&
+		api.oauth2ClientSecret == clientSecret &&
+		time.Until(api.oauth2ExpiresAt) > 2*time.Minute
+	api.oauth2Mu.RUnlock()
+	if hasValid {
+		return nil
+	}
+
+	api.oauth2RefreshMu.Lock()
+	defer api.oauth2RefreshMu.Unlock()
+
+	api.oauth2Mu.RLock()
+	hasValid = api.authToken != "" &&
+		api.oauth2ClientID == clientID &&
+		api.oauth2ClientSecret == clientSecret &&
+		time.Until(api.oauth2ExpiresAt) > 2*time.Minute
+	api.oauth2Mu.RUnlock()
+	if hasValid {
+		return nil
+	}
+
+	// Prefer the latest rotated refresh token held by the client.
+	api.oauth2Mu.RLock()
+	rt := refreshToken
+	if api.oauth2RefreshToken != "" && api.oauth2ClientID == clientID {
+		rt = api.oauth2RefreshToken
+	}
+	api.oauth2Mu.RUnlock()
+
+	return api.oauth2Token(clientID, clientSecret, "refresh_token", rt, "", nil)
 }
 
 // AuthenticateOAuth2Password is not supported by Tastytrade's OAuth2 endpoint (grant type "password" is rejected).
@@ -69,7 +101,10 @@ func (api *TastytradeAPI) oauth2Token(clientID, clientSecret, grantType, refresh
 	if err != nil {
 		return err
 	}
-	api.setCommonHeaders(req, "")
+	if api.userAgent != "" {
+		req.Header.Set("User-Agent", api.userAgent)
+	}
+	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 
 	resp, err := api.httpClient.Do(req)
@@ -132,20 +167,36 @@ func oauth2Int(m map[string]interface{}, keys ...string) int {
 	return 0
 }
 
-// RefreshOAuth2 refreshes the access token using the stored refresh token and client credentials.
-// Call when you receive 401 Unauthorized or before the token expires. If auto-refresh is enabled,
-// this is called automatically.
+// RefreshOAuth2 forces a new access token from the stored refresh token.
+// Unlike AuthenticateOAuth2, this always hits /oauth/token (needed after 401s).
 func (api *TastytradeAPI) RefreshOAuth2() error {
-	api.oauth2Mu.Lock()
+	api.oauth2RefreshMu.Lock()
+	defer api.oauth2RefreshMu.Unlock()
+
+	api.oauth2Mu.RLock()
 	clientID := api.oauth2ClientID
 	clientSecret := api.oauth2ClientSecret
 	refreshToken := api.oauth2RefreshToken
-	api.oauth2Mu.Unlock()
+	api.oauth2Mu.RUnlock()
 
 	if clientID == "" || clientSecret == "" || refreshToken == "" {
 		return fmt.Errorf("oauth2 refresh: missing client credentials or refresh token")
 	}
-	return api.AuthenticateOAuth2(clientID, clientSecret, refreshToken)
+	return api.oauth2Token(clientID, clientSecret, "refresh_token", refreshToken, "", nil)
+}
+
+// ensureOAuth2Fresh refreshes the bearer token when it is close to expiry.
+func (api *TastytradeAPI) ensureOAuth2Fresh() {
+	api.oauth2Mu.RLock()
+	hasOAuth := api.oauth2ClientID != "" && api.oauth2RefreshToken != ""
+	exp := api.oauth2ExpiresAt
+	api.oauth2Mu.RUnlock()
+	if !hasOAuth {
+		return
+	}
+	if time.Until(exp) < 3*time.Minute {
+		_ = api.RefreshOAuth2()
+	}
 }
 
 // SetAccessToken sets the Bearer token used for API requests directly.
@@ -189,19 +240,14 @@ func (api *TastytradeAPI) startOAuth2AutoRefresh() {
 	api.oauth2Mu.Unlock()
 
 	go func() {
-		ticker := time.NewTicker(5 * time.Minute)
+		ticker := time.NewTicker(2 * time.Minute)
 		defer ticker.Stop()
 		for {
 			select {
 			case <-done:
 				return
 			case <-ticker.C:
-				api.oauth2Mu.Lock()
-				exp := api.oauth2ExpiresAt
-				api.oauth2Mu.Unlock()
-				if time.Until(exp) < 5*time.Minute {
-					_ = api.RefreshOAuth2()
-				}
+				api.ensureOAuth2Fresh()
 			}
 		}
 	}()

@@ -382,7 +382,9 @@ func (api *TastytradeAPI) GetFutureProduct(exchange string, symbol string) (Futu
 // Returns a FutureOptionChainsNestedResponse containing a hierarchical structure organized
 // by expiration dates and strikes, making it easier to navigate the option chain.
 func (api *TastytradeAPI) ListFutureOptionChainsNested(symbol string) (FutureOptionChainsNestedResponse, error) {
-	urlVal := fmt.Sprintf("%s/futures-option-chains/%s/nested", api.host, symbol)
+	// PathEscape keeps a leading slash (e.g. /ES → %2FES). A raw slash becomes
+	// /futures-option-chains//ES/nested and the symbol is lost.
+	urlVal := fmt.Sprintf("%s/futures-option-chains/%s/nested", api.host, url.PathEscape(symbol))
 	data, err := api.fetchInstrumentData(urlVal)
 	if err != nil {
 		return FutureOptionChainsNestedResponse{}, err
@@ -406,7 +408,7 @@ func (api *TastytradeAPI) ListFutureOptionChainsNested(symbol string) (FutureOpt
 // Returns a FutureOptionChainsDetailedResponse containing a flat list of all future option
 // contracts in the chain with comprehensive details for each contract.
 func (api *TastytradeAPI) ListFutureOptionChainsDetailed(symbol string) (FutureOptionChainsDetailedResponse, error) {
-	urlVal := fmt.Sprintf("%s/futures-option-chains/%s", api.host, symbol)
+	urlVal := fmt.Sprintf("%s/futures-option-chains/%s", api.host, url.PathEscape(symbol))
 	data, err := api.fetchInstrumentData(urlVal)
 	if err != nil {
 		return FutureOptionChainsDetailedResponse{}, err
